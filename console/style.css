@@ -272,9 +272,14 @@ aside {
   padding: 0 8px;
   flex-shrink: 0;
   color: #142d3e;
-  font-size: 20px;
-  letter-spacing: -0.7px;
+  font-size: 17px;
+  letter-spacing: -0.45px;
   font-weight: 740;
+}
+@media (min-width: 881px) {
+  aside .wordmark span {
+    display: block;
+  }
 }
 .brand svg {
   flex-shrink: 0;
@@ -1051,7 +1056,7 @@ dialog::backdrop {
     padding-inline: 11px;
   }
   .brand {
-    font-size: 19px;
+    font-size: 16px;
   }
   .charts {
     grid-template-columns: minmax(0, 1.62fr) minmax(305px, 1fr);
@@ -1092,7 +1097,7 @@ dialog::backdrop {
     --bar: 62px;
   }
   .brand {
-    font-size: 17px;
+    font-size: 15px;
     gap: 6px;
     padding-inline: 3px;
   }

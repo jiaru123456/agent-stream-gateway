@@ -30,6 +30,8 @@ import { Overview, Requests, TraceDetail } from './overview.tsx'
 import { Tests, Setup } from './tools.tsx'
 import { begin, complete, interrupt, type Runs } from './runs.ts'
 import { clock } from './shared.tsx'
+import { snapshot } from '../src/console-offline.ts'
+import { Brand } from '../src/brand.tsx'
 import './style.css'
 
 // The downloadable offline edition includes its own replay page.
@@ -45,27 +47,10 @@ const pages = {
   setup: { title: '接入与配置', icon: Settings2 },
 }
 type Page = keyof typeof pages
-function Brand() {
-  return (
-    <div className="brand">
-      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="1" y="1" width="34" height="34" rx="10" fill="#112d3b" />
-        <path
-          d="M8 14h5c4 0 5 9 10 9h5M8 23h4c5 0 6-9 11-9h5"
-          stroke="#6ce9cd"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-        />
-        <path d="M8 9h6m8 19h6" stroke="#f3fffc" strokeWidth="2.6" strokeLinecap="round" />
-      </svg>
-      StreamBench
-    </div>
-  )
-}
 
 function Console() {
   const [page, setPage] = useState<Page>('overview')
-  const [data, setData] = useState<Snapshot>()
+  const [data, setData] = useState<Snapshot | undefined>(() => (offline ? snapshot() : undefined))
   const [locked, setLocked] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -120,7 +105,7 @@ function Console() {
   }
 
   useEffect(() => {
-    void refresh()
+    if (!offline) void refresh()
     return () => {
       batch.current?.abort()
       inflight.current?.abort()
