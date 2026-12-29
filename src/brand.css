@@ -1,0 +1,100 @@
+.wordmark,
+.compact-name {
+  white-space: nowrap;
+  line-height: 1.12;
+}
+.wordmark span {
+  color: #00796e;
+}
+.compact-name {
+  display: none;
+}
+@media (max-width: 520px) {
+  .wordmark {
+    display: none;
+  }
+  .compact-name {
+    display: inline;
+  }
+}
+
+/* The browser can paint this from the HTML while the inline app is still arriving. */
+.startup {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 16px;
+  color: #425d70;
+  background: #f5f8fb;
+  font:
+    14px/1.6 system-ui,
+    sans-serif;
+}
+.startup strong {
+  font-size: clamp(20px, 5vw, 26px);
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+  color: #142d3e;
+}
+.startup strong span {
+  color: #00796e;
+}
+.startup-track {
+  width: min(240px, 76vw);
+  height: 4px;
+  margin: 8px 0 2px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #d5e5e9;
+}
+.startup-track::before {
+  content: '';
+  display: block;
+  border-radius: inherit;
+  width: 42%;
+  height: 100%;
+  background: #008875;
+  transform: translateX(69%);
+}
+@keyframes gateway-load {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(240%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .startup-track::before {
+    animation: gateway-load 1.35s ease-in-out infinite;
+  }
+}
+.startup a {
+  position: absolute;
+  top: calc(50% + 68px);
+  color: #00796e;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  visibility: hidden;
+  animation: gateway-retry 0s 8s forwards;
+}
+@keyframes gateway-retry {
+  to {
+    visibility: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .startup a {
+    visibility: visible;
+    animation: none;
+  }
+}
+@media (scripting: none) {
+  .startup > :is(.startup-track, [role='status'], a) {
+    display: none;
+  }
+}

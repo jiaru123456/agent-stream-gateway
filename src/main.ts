@@ -9,7 +9,7 @@ const app = createGateway(config)
 try {
   await app.gateway.listen({ port: config.port, host: '127.0.0.1' })
   await app.admin.listen({ port: config.adminPort, host: '127.0.0.1' })
-  console.log('StreamBench  /  ' + config.mode)
+  console.log('Agent Stream Gateway  /  ' + config.mode)
   console.log('API     http://127.0.0.1:' + config.port + '/v1')
   console.log('控制台  http://127.0.0.1:' + config.adminPort + '/')
   console.log('Health  http://127.0.0.1:' + config.adminPort + '/readyz')
