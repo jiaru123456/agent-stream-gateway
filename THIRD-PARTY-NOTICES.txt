@@ -1,4 +1,4 @@
-Third-party notices for StreamBench 0.2.1-alpha.1
+Third-party notices for Agent Stream Gateway 0.2.1-alpha.2
 
 The following license notices cover the client libraries included in the
 HTML builds and the icons shown in the sample dashboard screenshot.
