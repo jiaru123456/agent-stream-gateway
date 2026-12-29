@@ -30,6 +30,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { scenarios, replay, type ReplayResult } from '../src/replay.ts'
+import { Brand } from '../src/brand.tsx'
 import './style.css'
 
 type Snapshot = { result: ReplayResult; created: Date; seq: number }
@@ -40,24 +41,6 @@ const command = (id: string) => 'pnpm replay ' + id
 const duration = (ms: number) => (ms > 0 && ms < 0.01 ? '< 0.01 ms' : ms.toFixed(2) + ' ms')
 const when = (date: Date) => date.toLocaleTimeString('zh-CN', { hour12: false })
 const step = (i: number) => ({ '--step': i }) as CSSProperties
-
-function Brand() {
-  return (
-    <div className="brand">
-      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="1" y="1" width="34" height="34" rx="10" fill="#112d3b" />
-        <path
-          d="M8 14h5c4 0 5 9 10 9h5M8 23h4c5 0 6-9 11-9h5"
-          stroke="#6ce9cd"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-        />
-        <path d="M8 9h6m8 19h6" stroke="#f3fffc" strokeWidth="2.6" strokeLinecap="round" />
-      </svg>
-      StreamBench
-    </div>
-  )
-}
 
 function Header({
   page,
