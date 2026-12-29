@@ -1,0 +1,17 @@
+node_modules/
+dist/
+data/
+*.sqlite*
+*.db*
+*.log
+.env*
+!.env.example
+*.local
+.DS_Store
+.idea/
+.vscode/
+coverage/
+.pnpm-store/
+*.pem
+*.key
+*.har

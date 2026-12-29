@@ -1,0 +1,40 @@
+{
+  "name": "streambench-gateway",
+  "version": "0.2.1-alpha.1",
+  "private": true,
+  "type": "module",
+  "description": "面向 Agent 的轻量 Chat 与 Messages 网关、诊断控制台和离线回放",
+  "engines": {
+    "node": ">=24.12 <25"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "node src/main.ts",
+    "start": "node src/main.ts",
+    "replay": "node src/cli.ts",
+    "test": "node --test tests/*.test.ts",
+    "smoke": "node scripts/smoke.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build --mode replay && vite build --mode offline && vite build --mode localui && node scripts/finalize.mjs",
+    "build:pages": "pnpm run build && node scripts/pages.mjs",
+    "format": "prettier --write src console web tests scripts vite.config.ts",
+    "dev:web": "vite --mode replay --host 127.0.0.1",
+    "check": "pnpm run typecheck && pnpm run test && pnpm run build",
+    "dev:console": "vite --mode offline --host 127.0.0.1"
+  },
+  "dependencies": {
+    "fastify": "^5.6.1",
+    "lucide-react": "^0.562.0",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "vite-plugin-singlefile": "^2.3.0"
+  }
+}

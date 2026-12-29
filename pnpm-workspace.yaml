@@ -1,0 +1,3 @@
+# Keep Vite usable on hosts that don't load native Rollup addons.
+overrides:
+  rollup: npm:@rollup/wasm-node@^4.50.0
