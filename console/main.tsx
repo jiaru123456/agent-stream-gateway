@@ -1,0 +1,376 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowUpRight,
+  ChevronRight,
+  CircleAlert,
+  FlaskConical,
+  KeyRound,
+  LayoutDashboard,
+  ListFilter,
+  LoaderCircle,
+  LockKeyhole,
+  PanelLeft,
+  Play,
+  RefreshCw,
+  Server,
+  Settings2,
+  Unplug,
+  Workflow,
+} from 'lucide-react'
+import {
+  getSnapshot,
+  offline,
+  runTest,
+  type CheckSpec,
+  type Snapshot,
+  type Trace,
+} from '../src/console-api.ts'
+import { Overview, Requests, TraceDetail } from './overview.tsx'
+import { Tests, Setup } from './tools.tsx'
+import { begin, complete, interrupt, type Runs } from './runs.ts'
+import { clock } from './shared.tsx'
+import './style.css'
+
+// The downloadable offline edition includes its own replay page.
+const replayData = offline ? document.getElementById('embedded-replay')?.textContent : null
+const replayUrl = replayData
+  ? URL.createObjectURL(new Blob([JSON.parse(replayData)], { type: 'text/html;charset=utf-8' }))
+  : './replay.html'
+
+const pages = {
+  overview: { title: '概览', icon: LayoutDashboard },
+  requests: { title: '请求记录', icon: ListFilter },
+  tests: { title: '兼容性测试', icon: FlaskConical },
+  setup: { title: '接入与配置', icon: Settings2 },
+}
+type Page = keyof typeof pages
+function Brand() {
+  return (
+    <div className="brand">
+      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="34" height="34" rx="10" fill="#112d3b" />
+        <path
+          d="M8 14h5c4 0 5 9 10 9h5M8 23h4c5 0 6-9 11-9h5"
+          stroke="#6ce9cd"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+        <path d="M8 9h6m8 19h6" stroke="#f3fffc" strokeWidth="2.6" strokeLinecap="round" />
+      </svg>
+      StreamBench
+    </div>
+  )
+}
+
+function Console() {
+  const [page, setPage] = useState<Page>('overview')
+  const [data, setData] = useState<Snapshot>()
+  const [locked, setLocked] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [time, setTime] = useState(0)
+  const [selected, setSelected] = useState<Trace>()
+  const [running, setRunning] = useState('')
+  const [history, setHistory] = useState<Runs>({})
+  const key = useRef<string | undefined>(undefined)
+  const inflight = useRef<AbortController | undefined>(undefined)
+  const batch = useRef<AbortController | undefined>(undefined)
+
+  function lock() {
+    batch.current?.abort()
+    batch.current = undefined
+    inflight.current?.abort()
+    inflight.current = undefined
+    setBusy(false)
+    setRunning('')
+    key.current = undefined
+    setLocked(true)
+    setData(undefined)
+    setHistory({})
+    setSelected(undefined)
+    setError('')
+  }
+
+  async function refresh(credential = key.current) {
+    if (inflight.current) return
+    const controller = new AbortController()
+    inflight.current = controller
+    setBusy(true)
+    try {
+      const next = await getSnapshot(credential, controller.signal)
+      if (controller.signal.aborted) return
+      key.current = credential
+      setData(next)
+      setTime(Date.now())
+      setLocked(false)
+      setError('')
+    } catch (e) {
+      if (controller.signal.aborted) return
+      if (e instanceof Error && e.message === 'unauthorized') {
+        lock()
+        if (credential) setError('管理密钥无效，请重试。')
+      } else setError('无法获取网关状态。请检查本地管理服务后刷新。')
+    } finally {
+      if (inflight.current === controller) {
+        setBusy(false)
+        inflight.current = undefined
+      }
+    }
+  }
+
+  useEffect(() => {
+    void refresh()
+    return () => {
+      batch.current?.abort()
+      inflight.current?.abort()
+      batch.current = undefined
+      inflight.current = undefined
+    }
+  }, [])
+  useEffect(() => {
+    if (offline || !data || running || locked) return
+    const timer = setInterval(() => {
+      if (!document.hidden && !batch.current) void refresh()
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [data, running, locked])
+
+  async function run(specs: CheckSpec[]) {
+    if (
+      !data ||
+      locked ||
+      batch.current ||
+      !specs.length ||
+      (specs.length > 1 && specs.some((s) => s.paid))
+    )
+      return
+    // A status refresh that predates a run must not overwrite the post-run snapshot.
+    inflight.current?.abort()
+    inflight.current = undefined
+    setBusy(false)
+    const controller = new AbortController()
+    batch.current = controller
+    setHistory((prev) => begin(prev, specs))
+    setError('')
+    let current = specs[0]
+    try {
+      for (current of specs) {
+        setRunning(current.id)
+        const result = await runTest(current.id, key.current, controller.signal, data.limits.timeoutMs)
+        if (controller.signal.aborted) return
+        const at = Date.now()
+        setHistory((prev) => complete(prev, result, at))
+      }
+      await refresh()
+    } catch (e) {
+      if (controller.signal.aborted) return
+      if (e instanceof Error && e.message === 'unauthorized') lock()
+      else {
+        const interrupted = current.id
+        setHistory((prev) => interrupt(prev, interrupted))
+        setError('测试请求未完成。请先刷新记录，核实网关连接及请求状态。')
+      }
+    } finally {
+      if (batch.current === controller) {
+        batch.current = undefined
+        setRunning('')
+      }
+    }
+  }
+
+  function navigate(next: Page) {
+    setPage(next)
+    window.scrollTo(0, 0)
+  }
+
+  if (!data)
+    return (
+      <main className="gate">
+        <section className="panel">
+          <Brand />
+          {locked ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                void refresh(String(new FormData(e.currentTarget).get('admin')))
+                e.currentTarget.reset()
+              }}
+            >
+              <h1>登录网关控制台</h1>
+              <p>使用本机 SB_ADMIN_KEY 登录。管理密钥只在当前页面的内存中使用。</p>
+              <label className="search">
+                <KeyRound />
+                <input
+                  aria-label="管理密钥"
+                  required
+                  name="admin"
+                  placeholder="输入管理密钥"
+                  type="password"
+                  autoComplete="off"
+                />
+              </label>
+              {error && (
+                <p role="alert" className="negative">
+                  {error}
+                </p>
+              )}
+              <button className="primary" disabled={busy}>
+                连接管理服务
+              </button>
+            </form>
+          ) : error ? (
+            <>
+              <p role="alert">{error}</p>
+              <button className="secondary" onClick={() => void refresh()} disabled={busy}>
+                <RefreshCw />
+                重新连接
+              </button>
+            </>
+          ) : (
+            <p>正在获取网关状态…</p>
+          )}
+        </section>
+      </main>
+    )
+
+  const headline = {
+    overview: '网关概览',
+    requests: '请求记录',
+    tests: '兼容性测试',
+    setup: '接入与配置',
+  }[page]
+  const subtitle = {
+    overview: offline
+      ? '基于最近 ' + data.traces.length + ' 条合成请求，测试在浏览器内运行。'
+      : '统计最近 ' + data.traces.length + ' 条请求，按最终交付状态判定成功。',
+    requests: '最多显示最近 100 条记录，点击任意一行查看脱敏详情。',
+    tests: offline
+      ? '用固定数据在浏览器内验证协议解析，不会连接真实模型。'
+      : data.mode === 'mock'
+        ? '通过本机网关验证协议与异常处理，使用模拟上游。'
+        : '通过本机网关验证 New API 连通性。',
+    setup: '以下配置只读。修改本地环境变量后，重启网关生效。',
+  }[page]
+  const test = () => navigate('tests')
+
+  return (
+    <div className="layout">
+      <aside>
+        <Brand />
+        <nav aria-label="工作区">
+          <small>工作区</small>
+          {(Object.keys(pages) as Page[]).map((id) => {
+            const item = pages[id]
+            return (
+              <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => navigate(id)}>
+                <item.icon />
+                {item.title}
+              </button>
+            )
+          })}
+        </nav>
+        <div className="labs">
+          <small>开发工具</small>
+          <a href={replayUrl} target="_blank" rel="noopener noreferrer">
+            <Workflow />
+            回放实验室
+            <ArrowUpRight />
+          </a>
+        </div>
+        <div className="environment">
+          <span>{offline ? <Unplug /> : <Server />}</span>
+          <div>
+            <b>{offline ? '离线沙盒' : data.mode === 'mock' ? '本地模拟' : 'New API'}</b>
+            <small>{offline ? '无外部请求' : '127.0.0.1:' + data.port}</small>
+          </div>
+        </div>
+      </aside>
+      <div className="workspace">
+        <header>
+          <div className="crumb">
+            <PanelLeft />
+            网关控制台
+            <ChevronRight />
+            <b>{pages[page].title}</b>
+          </div>
+          <div className="header-actions">
+            <a
+              href={replayUrl}
+              className={'mobile-replay' + (offline ? '' : ' live')}
+              rel="noopener noreferrer"
+              target="_blank"
+              aria-label="回放实验室"
+            >
+              <span>回放实验室</span> <ArrowUpRight />
+            </a>
+            {!offline && (
+              <>
+                <span className="updated">{clock(time)} 更新</span>
+                <button
+                  aria-label="刷新状态"
+                  title="刷新状态"
+                  disabled={busy || !!running}
+                  onClick={() => void refresh()}
+                  className="square"
+                >
+                  <RefreshCw className={busy ? 'spin' : ''} />
+                </button>
+              </>
+            )}
+            <span className={'mode ' + (error ? 'warn' : 'ok')}>
+              <i />
+              {offline ? '离线演示' : error ? '请检查连接' : data.mode === 'mock' ? '模拟模式' : 'New API'}
+            </span>
+            {key.current && (
+              <button className="square" onClick={lock} aria-label="锁定控制台" title="锁定控制台">
+                <LockKeyhole />
+              </button>
+            )}
+          </div>
+        </header>
+        <main>
+          <div className="row heading">
+            <div>
+              <h1>{headline}</h1>
+              <p>{subtitle}</p>
+            </div>
+            {page === 'overview' && (
+              <button className="primary" onClick={test}>
+                {running ? <LoaderCircle className="spin" /> : <Play />}查看测试用例
+              </button>
+            )}
+          </div>
+          {error && (
+            <p role="alert" className="notice">
+              <CircleAlert />
+              {error}
+            </p>
+          )}
+          {(data.storage.mode === 'degraded' || data.storage.dropped > 0) && (
+            <p className="notice">
+              <CircleAlert />
+              记录存储异常，部分历史数据可能缺失。
+            </p>
+          )}
+          {page === 'overview' && (
+            <Overview
+              traces={data.traces}
+              open={setSelected}
+              browse={() => navigate('requests')}
+              test={test}
+            />
+          )}
+          {page === 'requests' && <Requests traces={data.traces} open={setSelected} test={test} />}
+          {page === 'tests' && (
+            <Tests data={data} open={setSelected} running={running} run={run} history={history} />
+          )}
+          {page === 'setup' && <Setup data={data} />}
+        </main>
+      </div>
+      {selected && <TraceDetail trace={selected} close={() => setSelected(undefined)} />}
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Console />)
