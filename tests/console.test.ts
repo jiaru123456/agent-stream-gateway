@@ -6,7 +6,7 @@ import { readConfig } from '../src/config.ts'
 import { fixtureRequest } from '../src/replay.ts'
 import { messageResponse, messageFrames } from '../src/message-fixtures.ts'
 import { chatToMessages } from '../src/messages.ts'
-import { snapshot, check } from '../src/console-offline.ts'
+import { snapshot, check, exampleTraces } from '../src/console-offline.ts'
 import type { Snapshot } from '../src/checks.ts'
 import { createStore, type Trace } from '../src/store.ts'
 
@@ -69,6 +69,9 @@ test('real traffic requires an explicit destination, isolated storage, and non-s
 test('offline and local checks agree, including intercepted failures', async (t) => {
   const { inspect, probe } = setup(t)
   const initial: Snapshot = (await inspect()).json()
+  const seed = exampleTraces()
+  assert.equal(seed.length, 32)
+  assert.deepEqual(snapshot().traces, [])
   assert.deepEqual(initial.traces, [])
   assert.deepEqual(initial.checks, snapshot().checks)
   assert.equal(initial.checks.length, 6)
@@ -88,6 +91,50 @@ test('offline and local checks agree, including intercepted failures', async (t)
       assert.ok(recent.firstMs <= recent.durationMs)
     }
   }
+  const measured = snapshot().traces
+  assert.equal(measured.length, 6)
+  assert.ok(measured.every((t) => !seed.some((item) => item.id === t.id)))
+  assert.deepEqual(exampleTraces(), seed)
+})
+
+test('only the trusted settlement fixture disables incompatible admin probes', async (t) => {
+  const env = {
+    ...live(),
+    SB_EGRESS: 'chat',
+    NEW_API_ORIGIN: 'https://synthetic.invalid',
+    SB_MODEL_ALIAS: 'agent-settlement-lab-fixture',
+    SB_FIXTURE: 'agent-settlement-lab',
+  }
+  const cfg = readConfig(env)
+  const sender = async () => {
+    throw Error('fixture must never receive a generic probe')
+  }
+  const fixture = 'agent-settlement-lab'
+  assert.throws(() => createGateway(cfg, undefined, fixture))
+  assert.throws(() => createGateway(readConfig(live()), sender, fixture))
+
+  // A lookalike alias and environment cannot remove confirmation from live mode.
+  const liveApp = setup(t, env)
+  const normal: Snapshot = (await liveApp.inspect()).json()
+  assert.equal(normal.fixture, undefined)
+  assert.equal(normal.checks.length, 1)
+  assert.equal(normal.checks[0].paid, true)
+  assert.equal((await liveApp.probe({ id: 'probe-chat' })).json().error, 'confirmation_required')
+
+  const app = createGateway(cfg, sender, fixture)
+  t.after(() => app.close())
+  const headers = { host: '127.0.0.1:8788', authorization: 'Bearer ' + cfg.adminKey }
+  const status: Snapshot = (await app.admin.inject({ url: '/admin/snapshot', headers })).json()
+  assert.equal(status.fixture, fixture)
+  assert.deepEqual(status.checks, [])
+  const probe = await app.admin.inject({
+    method: 'POST',
+    url: '/admin/checks',
+    headers,
+    payload: { id: 'probe-chat', confirm: true, attempt: randomUUID() },
+  })
+  assert.equal(probe.statusCode, 400)
+  assert.equal(probe.json().error, 'unknown_check')
 })
 test('admin only accepts explicit same-origin requests and fixed bodies', async (t) => {
   const { app, probe, inspect } = setup(t)

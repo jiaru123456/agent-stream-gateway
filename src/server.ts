@@ -25,7 +25,7 @@ import {
 } from './messages.ts'
 import { messageFrames, messageResponse } from './message-fixtures.ts'
 import { attachConsole, bindProbeCancellation } from './admin.ts'
-import { observe } from './checks.ts'
+import { observe, type Snapshot } from './checks.ts'
 import { createStore, type Trace } from './store.ts'
 
 type Sender = (url: string, init: RequestInit) => Promise<Response>
@@ -199,7 +199,18 @@ async function limitedJSON(stream: ReadableStream<Uint8Array>) {
   }
 }
 
-export function createGateway(cfg: Config, send: Sender = fetch) {
+export function createGateway(cfg: Config, send: Sender = fetch, fixture?: Snapshot['fixture']) {
+  // Only the in-process settlement harness can mark the synthetic upstream.
+  // Never derive this from an alias, a request header or an environment variable.
+  if (
+    fixture !== undefined &&
+    (fixture !== 'agent-settlement-lab' ||
+      send === fetch ||
+      cfg.mode !== 'new-api' ||
+      cfg.upstream?.url !== 'https://synthetic.invalid/v1/chat/completions')
+  ) {
+    throw Error('合成联调仅支持专用的本机模拟上游')
+  }
   const options = {
     logger: false,
     genReqId: () => randomUUID(),
@@ -215,7 +226,7 @@ export function createGateway(cfg: Config, send: Sender = fetch) {
 
   admin.get('/healthz', async () => ({ ok: true }))
   admin.get('/readyz', async () => ({ ok: true, mode: cfg.mode, storage: store.status() }))
-  attachConsole(admin, gateway, cfg, store)
+  attachConsole(admin, gateway, cfg, store, fixture)
   admin.get<{ Querystring: { limit?: string } }>('/admin/traces', async (req, reply) => {
     const limit = Number(req.query.limit ?? 20)
     if (!Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -338,6 +349,9 @@ export function createGateway(cfg: Config, send: Sender = fetch) {
       const chunks = messages
         ? parseMessagesStream(upstream.body, input, output, input.model, {
             includeUsage,
+            onInputTokens(tokens) {
+              t.inputTokens = tokens
+            },
             ...observers,
           })
         : parseChatStream(upstream.body, input as ChatRequest, undefined, observers)

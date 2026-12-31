@@ -19,6 +19,7 @@ export type CheckResult = {
   outcome: string
 }
 export type Snapshot = {
+  fixture?: 'agent-settlement-lab'
   mode: 'mock' | 'new-api'
   port: number
   adminPort: number
@@ -114,8 +115,52 @@ function responseFacts(frames: Frame[]) {
   const errors = frames.filter((f) => f.error != null || f.type === 'error')
   const finished =
     choices.some((c) => c.finish_reason != null) ||
-    frames.some((f) => f.type === 'message_stop' || f.delta?.stop_reason != null)
+    frames.some((f) => f.type === 'message_stop' || f.stop_reason != null || f.delta?.stop_reason != null)
   return { calls, toolPayload, chatText, nativeText, errors, finished }
+}
+
+// A transport terminator alone does not establish that the expected turn finished.
+// Inspect the normalized downstream frames independently of the gateway parser.
+function validProbeEnd(spec: CheckSpec, frames: Frame[]) {
+  const last = frames.at(-1)
+  if (!last) return false
+  if (spec.path === 'messages') {
+    if (spec.paid) return frames.length === 1 && last.type === 'message' && last.stop_reason === 'end_turn'
+    const end = frames.at(-2)
+    return (
+      frames[0].type === 'message_start' &&
+      last.type === 'message_stop' &&
+      end?.type === 'message_delta' &&
+      end.delta?.stop_reason === 'end_turn' &&
+      frames.slice(1, -2).every((f) => f.type?.startsWith('content_block_'))
+    )
+  }
+
+  const reason = spec.id === 'parallel' || spec.id === 'bridge' ? 'tool_calls' : 'stop'
+  if (spec.paid) {
+    const choice = last.choices?.[0]
+    return (
+      frames.length === 1 &&
+      last.choices?.length === 1 &&
+      choice?.index === 0 &&
+      choice?.message?.role === 'assistant' &&
+      choice.finish_reason === reason
+    )
+  }
+  // A Chat stream can have a single usage-only frame after its final choice.
+  const end = frames.length - (last.choices?.length === 0 && last.usage != null ? 2 : 1)
+  return (
+    end >= 0 &&
+    frames.slice(0, end + 1).every((frame, i) => {
+      const choice = frame.choices?.[0]
+      return (
+        frame.choices?.length === 1 &&
+        choice?.index === 0 &&
+        choice.delta != null &&
+        (i === end ? choice.finish_reason === reason : choice.finish_reason == null)
+      )
+    })
+  )
 }
 
 /** Each failure message is local. Never copy upstream text, arguments or raw errors into a check result. */
@@ -166,6 +211,9 @@ export function checkOutput(
   if (t.outcome !== 'ok' || t.downstreamStatus !== 200 || errors.length)
     return result('网关未完整交付响应，请查看请求详情')
   if (!done) return result('缺少正常结束标记')
+  const expectsStream = !spec.paid
+  if (t.stream !== expectsStream || !validProbeEnd(spec, frames))
+    return result('响应格式、结束原因或结束位置与用例不符')
   if (spec.id === 'parallel' || spec.id === 'bridge') {
     if (
       t.toolCount !== 2 ||
@@ -186,13 +234,7 @@ export function checkOutput(
     if (!text.trim()) return result('未收到非空正文')
     if (!spec.paid && text !== '上周骑行 10,000 次，本周骑行 12,000 次，环比增长 20%。')
       return result('正文内容或顺序与样例不符')
-    if (
-      spec.id === 'native' &&
-      (frames[0]?.type !== 'message_start' ||
-        frames.at(-1)?.type !== 'message_stop' ||
-        t.outputTokens !== 26)
-    )
-      return result('Messages 起止事件或输出用量不符')
+    if (spec.id === 'native' && t.outputTokens !== 26) return result('Messages 输出用量不符')
   }
   return result()
 }
@@ -212,7 +254,9 @@ export function observe(t: Trace, frame: Record<string, any>, elapsed: number) {
     usage?.input_tokens === undefined
       ? usage?.prompt_tokens
       : usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
-  const output = usage?.output_tokens ?? usage?.completion_tokens
+  // A Messages start reports an initial output count, not the completed turn.
+  const output =
+    frame.type === 'message_start' ? undefined : (usage?.output_tokens ?? usage?.completion_tokens)
   if (Number.isSafeInteger(input) && input >= 0) t.inputTokens = input
   if (Number.isSafeInteger(output) && output >= 0) t.outputTokens = output
 }

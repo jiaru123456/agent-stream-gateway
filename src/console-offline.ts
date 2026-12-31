@@ -38,6 +38,12 @@ const samples: Trace[] = Array.from({ length: 32 }, (_, i) => {
     ...(failed ? {} : { inputTokens: 20 + 2 * (i % 4), outputTokens: toolCount ? 42 : 26 }),
   }
 })
+// Measured parser timings must never share a percentile or a chart with seeded durations.
+const measured: Trace[] = []
+export function exampleTraces() {
+  return samples.slice()
+}
+
 export function snapshot(): Snapshot {
   return {
     mode: 'mock',
@@ -47,7 +53,7 @@ export function snapshot(): Snapshot {
     models: ['demo-parallel', 'demo-missing', 'demo-broken', 'demo-text', 'demo-bridge'],
     paths: ['chat', 'messages', 'chat-to-messages'],
     limits: { rpm: 60, concurrency: 8, timeoutMs: 120000 },
-    traces: samples.slice(),
+    traces: measured.slice(),
     checks: demoChecks,
   }
 }
@@ -107,7 +113,7 @@ export async function check(id: string) {
     })
   }
   t.durationMs = Math.round((performance.now() - start) * 100) / 100
-  samples.unshift(t)
-  if (samples.length > 100) samples.pop()
+  measured.unshift(t)
+  if (measured.length > 100) measured.pop()
   return checkOutput(spec, t, frames, done)
 }

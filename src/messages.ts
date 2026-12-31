@@ -341,7 +341,11 @@ export async function* parseMessagesStream(
   request: MessageObject,
   output: Output,
   alias: string,
-  options: StreamObservers & { includeUsage?: boolean; onProgress?: () => void } = {},
+  options: StreamObservers & {
+    includeUsage?: boolean
+    onProgress?: () => void
+    onInputTokens?: (tokens: number) => void
+  } = {},
 ): AsyncGenerator<MessageObject> {
   const batch = new ToolBatch()
   const chatMeta: MessageObject = {
@@ -376,6 +380,9 @@ export async function* parseMessagesStream(
       const m = value.message
       start = envelope(m, alias)
       check(!m.content.length && m.stop_reason === null && m.stop_sequence == null, 'invalid_event')
+      // Preserve the reported input even when the stream ends before any client
+      // frame. Only message_delta can supply the cumulative output count.
+      options.onInputTokens?.(chatUsage(start.usage).prompt_tokens)
       frame = { type, message: { ...start, content: [], stop_reason: null, stop_sequence: null } }
       chatMeta.id = start.id
     } else if (end) {

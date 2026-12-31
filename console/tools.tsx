@@ -189,40 +189,69 @@ function snippet(data: Snapshot, path: Path) {
   return args.join(' \\\n  ')
 }
 
-export function Setup({ data }: { data: Snapshot }) {
+export function SettlementGuide({ browse }: { browse: () => void }) {
+  return (
+    <section className="panel setup">
+      <div className="row">
+        <h2>核对财务调查的调用记录</h2>
+        <span className="pill ok">合成联调</span>
+      </div>
+      <p>本机脚本模拟模型响应，不连接外部模型，不产生模型费用。通用文本探测已停用。</p>
+      <ol>
+        <li>
+          打开出行结算实验室工作台，默认地址为 <code>http://127.0.0.1:8765/</code>，实际端口以启动日志为准。
+        </li>
+        <li>选择 RL-0531，点击「这笔差额怎么来的？」，在「调用明细」中复制网关追踪号。</li>
+        <li>打开请求记录，按追踪号搜索。第一轮交付两个查询调用，第二轮交付一个整理调用。</li>
+      </ol>
+      <div className="tabs">
+        <button className="link" onClick={browse}>
+          查看请求记录 <ArrowRight />
+        </button>
+      </div>
+    </section>
+  )
+}
+
+export function Setup({ data, browse }: { data: Snapshot; browse: () => void }) {
   const [selected, setSelected] = useState<Path>()
   const path = selected && data.paths.includes(selected) ? selected : data.paths[0]
   const example = snippet(data, path)
   const mock = data.mode === 'mock'
+  const settlement = !offline && data.fixture === 'agent-settlement-lab'
   const { storage, limits } = data
   return (
     <>
-      <section className="panel setup">
-        <div className="row">
-          <h2>调用示例</h2>
-          <span className="wire">
-            <Code2 /> cURL
-          </span>
-        </div>
-        <p>
-          {offline
-            ? '离线页面未启动网关。请先在项目目录运行 pnpm dev，再在另一个终端执行示例。'
-            : mock
-              ? '请求在本机使用模拟数据，不访问外部服务。'
-              : '请在终端中设置 SB_GATEWAY_KEY 后执行。示例将访问已配置的上游，可能产生费用。'}
-        </p>
-        <div className="tabs">
-          {data.paths.map((p) => (
-            <button key={p} aria-pressed={path === p} onClick={() => setSelected(p)}>
-              {routes[p]}
-            </button>
-          ))}
-        </div>
-        <div className="terminal">
-          <CopyButton text={example} label="复制命令" />
-          <pre>{example}</pre>
-        </div>
-      </section>
+      {settlement ? (
+        <SettlementGuide browse={browse} />
+      ) : (
+        <section className="panel setup">
+          <div className="row">
+            <h2>调用示例</h2>
+            <span className="wire">
+              <Code2 /> cURL
+            </span>
+          </div>
+          <p>
+            {offline
+              ? '离线页面未启动网关。请先在项目目录运行 pnpm dev，再在另一个终端执行示例。'
+              : mock
+                ? '请求在本机使用模拟数据，不访问外部服务。'
+                : '请在终端中设置 SB_GATEWAY_KEY 后执行。示例将访问已配置的上游，可能产生费用。'}
+          </p>
+          <div className="tabs">
+            {data.paths.map((p) => (
+              <button key={p} aria-pressed={path === p} onClick={() => setSelected(p)}>
+                {routes[p]}
+              </button>
+            ))}
+          </div>
+          <div className="terminal">
+            <CopyButton text={example} label="复制命令" />
+            <pre>{example}</pre>
+          </div>
+        </section>
+      )}
       <div className="config-grid">
         <section className="panel setup">
           <div className="row">
@@ -240,7 +269,7 @@ export function Setup({ data }: { data: Snapshot }) {
             <dt>管理端口</dt>
             <dd>{data.adminPort}</dd>
             <dt>上游类型</dt>
-            <dd>{mock ? '本地模拟' : 'New API'}</dd>
+            <dd>{settlement ? '合成联调' : mock ? '本地模拟' : 'New API'}</dd>
             <dt>记录存储</dt>
             <dd>{{ memory: '内存', sqlite: 'SQLite', degraded: '已降级至内存' }[storage.mode]}</dd>
             <dt>丢弃记录</dt>
@@ -276,33 +305,35 @@ export function Setup({ data }: { data: Snapshot }) {
             <dt>SB_ADMIN_KEY</dt>
             <dd>••••••••</dd>
             <dt>NEW_API_KEY</dt>
-            <dd>{mock ? '未使用' : '••••••••'}</dd>
+            <dd>{mock || settlement ? '未使用' : '••••••••'}</dd>
           </dl>
         </section>
       </div>
-      <details className="panel setup">
-        <summary>如何接入自有 New API</summary>
-        <ol>
-          <li>
-            在本地复制 <code>.env.example</code> 为 <code>.env</code>。设置 <code>SB_MODE=new-api</code>。
-          </li>
-          <li>
-            分别生成独立的 <code>SB_GATEWAY_KEY</code>、<code>SB_ADMIN_KEY</code>，各至少 24
-            位。保留独立的上游密钥。
-          </li>
-          <li>
-            填写可信的根地址 <code>NEW_API_ORIGIN</code>（不含 /v1）、<code>NEW_API_KEY</code> 和授权模型{' '}
-            <code>NEW_API_MODEL</code>。
-          </li>
-          <li>
-            用 <code>SB_MODEL_ALIAS</code> 设置本地别名。根据模型能力把 <code>SB_EGRESS</code> 设为{' '}
-            <code>chat</code> 或 <code>messages</code>。
-          </li>
-          <li>
-            重启网关，使用管理密钥登录，确认费用后手动运行连通性测试。不要将本地配置和密钥提交到仓库。
-          </li>
-        </ol>
-      </details>
+      {!settlement && (
+        <details className="panel setup">
+          <summary>如何接入自有 New API</summary>
+          <ol>
+            <li>
+              在本地复制 <code>.env.example</code> 为 <code>.env</code>。设置 <code>SB_MODE=new-api</code>。
+            </li>
+            <li>
+              分别生成独立的 <code>SB_GATEWAY_KEY</code>、<code>SB_ADMIN_KEY</code>，各至少 24
+              位。保留独立的上游密钥。
+            </li>
+            <li>
+              填写可信的根地址 <code>NEW_API_ORIGIN</code>（不含 /v1）、<code>NEW_API_KEY</code> 和授权模型{' '}
+              <code>NEW_API_MODEL</code>。
+            </li>
+            <li>
+              用 <code>SB_MODEL_ALIAS</code> 设置本地别名。根据模型能力把 <code>SB_EGRESS</code> 设为{' '}
+              <code>chat</code> 或 <code>messages</code>。
+            </li>
+            <li>
+              重启网关，使用管理密钥登录，确认费用后手动运行连通性测试。不要将本地配置和密钥提交到仓库。
+            </li>
+          </ol>
+        </details>
+      )}
     </>
   )
 }
