@@ -50,14 +50,15 @@ test('U1 · a new batch clears all selected results before the first network req
 
 test('R6 · a Messages probe checks every text block and rejects whitespace-only output', () => {
   const [native, bridge] = liveChecks(['messages', 'chat-to-messages'])
+  const jsonTrace = { ...trace, stream: false }
   const parts = [
     { type: 'text', text: ' ' },
     { type: 'text', text: 'OK' },
   ]
-  const result = checkOutput(native, trace, [{ ...messageResponse('text'), content: parts }], true)
+  const result = checkOutput(native, jsonTrace, [{ ...messageResponse('text'), content: parts }], true)
   assert.equal(result.ok, true)
-  assert.equal(checkOutput(bridge, trace, [{ choices: [{ message: { content: ' OK' } }] }], true).ok, true)
-  const blank = checkOutput(native, trace, [{ content: [parts[0]] }], true)
+  assert.equal(checkOutput(bridge, jsonTrace, [fixtureResponse('text')], true).ok, true)
+  const blank = checkOutput(native, jsonTrace, [{ ...messageResponse('text'), content: [parts[0]] }], true)
   assert.equal(blank.ok, false)
   assert.match(blank.reason, /正文/)
   assert.doesNotMatch(blank.reason, /\bok\b/)
@@ -73,6 +74,7 @@ test('R6 · native SSE starts contribute text and the terminal signal must be un
       delta: { type: 'text_delta', text: '本周骑行 12,000 次，环比增长 20%。' },
     },
     { type: 'content_block_stop' },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
     { type: 'message_stop' },
   ]
   const spec = demo('native')
@@ -80,6 +82,61 @@ test('R6 · native SSE starts contribute text and the terminal signal must be un
   assert.equal(checkOutput(spec, t, frames, true, true).ok, false)
   assert.equal(checkOutput(spec, t, frames.slice(0, -1), true).ok, false)
   assert.equal(checkOutput(spec, t, frames, false).ok, false)
+  const stop = frames.at(-1)!
+  const end = frames.at(-2)!
+  const body = frames.slice(0, -2)
+  for (const bad of [
+    [...body, stop],
+    [...body, { ...end, delta: { stop_reason: 'tool_use' } }, stop],
+    [...body, end, end, stop],
+    [...body, end, { type: 'content_block_stop' }, stop],
+  ])
+    assert.equal(checkOutput(spec, t, bad, true).ok, false)
+})
+
+test('JSON connectivity checks require a single complete text turn in the client protocol', () => {
+  const t = { ...trace, stream: false }
+  for (const spec of liveChecks(['messages', 'chat', 'chat-to-messages'])) {
+    const native = spec.path === 'messages'
+    const response = native ? messageResponse('text') : fixtureResponse('text')
+    assert.equal(checkOutput(spec, t, [response], true).ok, true)
+    assert.equal(checkOutput(spec, t, [response, response], true).ok, false)
+    for (const reason of [undefined, 'tool_use', 'length']) {
+      const bad = native
+        ? { ...messageResponse('text'), stop_reason: reason }
+        : { choices: [{ ...fixtureResponse('text').choices[0], finish_reason: reason }] }
+      assert.equal(checkOutput(spec, t, [bad], true).ok, false)
+    }
+  }
+})
+
+test('Chat and bridged SSE checks require one matching finish before optional usage and DONE', () => {
+  const usage = { choices: [], usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 } }
+  for (const id of ['text', 'parallel', 'bridge']) {
+    const tools = id !== 'text'
+    const t = { ...trace, toolCount: tools ? 2 : 0 }
+    const sample = fixtureResponse(tools ? 'parallel' : 'text').choices[0]
+    const delta =
+      'tool_calls' in sample.message
+        ? { tool_calls: sample.message.tool_calls.map((c, index) => ({ ...c, index })) }
+        : { content: sample.message.content }
+    const body = { choices: [{ index: 0, delta, finish_reason: null }] }
+    const terminal = (finish_reason: string) => ({ choices: [{ index: 0, delta: {}, finish_reason }] })
+    const end = terminal(sample.finish_reason)
+    const spec = demo(id)
+    assert.equal(checkOutput(spec, t, [body, end], true).ok, true)
+    assert.equal(checkOutput(spec, t, [body, end, usage], true).ok, true)
+    for (const bad of [
+      [body],
+      [body, usage],
+      [body, terminal(tools ? 'stop' : 'tool_calls')],
+      [body, end, end],
+      [end, body],
+      [body, usage, end],
+      [body, end, usage, usage],
+    ])
+      assert.equal(checkOutput(spec, t, bad, true).ok, false)
+  }
 })
 
 test('R9 · missing arguments must produce a matching JSON error without any delivered tool', () => {

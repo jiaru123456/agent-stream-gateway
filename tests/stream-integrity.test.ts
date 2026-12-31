@@ -176,6 +176,75 @@ test('R7 · Usage is collected when available, separately from the client includ
   }
 })
 
+test('Interrupted Messages streams retain reported input without treating startup as final output', async (t) => {
+  const frames = messageFrames('text')
+  const start = JSON.parse(frames[0].split('data: ')[1])
+  Object.assign(start.message.usage, {
+    cache_read_input_tokens: 3,
+    cache_creation_input_tokens: 2,
+    output_tokens: 1,
+  })
+  frames[0] = eventWire(start, true)
+  let wire: string[] = []
+  const api = upstream(t, 'messages', async () => asStream(wire))
+  for (const native of [true, false]) {
+    const request = fixtureRequest('text')
+    const payload = native ? chatToMessages(request) : request
+    for (const [length, status, output] of [
+      [1, 502, undefined], // Only message_start, no client frame yet
+      [3, 200, undefined], // Text committed, no cumulative usage yet
+      [frames.length - 1, 200, 26], // Usage received, still no message_stop
+    ] as const) {
+      wire = frames.slice(0, length)
+      const res = await api.send(payload, native)
+      const row = await api.last()
+      assert.equal(res.statusCode, status)
+      assert.equal(row.outcome, 'incomplete_stream')
+      assert.equal(row.inputTokens, 27)
+      assert.equal(row.outputTokens, output)
+      assert.doesNotMatch(res.body, /message_stop|\[DONE\]/)
+    }
+    wire = frames.map((line) => line.replace('"output_tokens":26', '"output_tokens":0'))
+    assert.equal((await api.send(payload, native)).statusCode, 200)
+    const row = await api.last()
+    assert.equal(row.outcome, 'ok')
+    assert.deepEqual([row.inputTokens, row.outputTokens], [27, 0])
+  }
+})
+
+test('Chat JSON and SSE distinguish unreported usage, absent totals and inconsistent totals', async (t) => {
+  let usage: Record<string, number> | null = null
+  for (const stream of [false, true]) {
+    const api = upstream(t, 'chat', async () => {
+      if (!stream) return Response.json({ ...fixtureResponse('parallel'), usage })
+      const wire = fixtureFrames('parallel')
+      if (usage) wire.splice(-1, 0, eventWire({ choices: [], usage }))
+      return asStream(wire)
+    })
+    const payload = {
+      ...fixtureRequest('parallel'),
+      stream,
+      ...(stream ? { stream_options: { include_usage: true } } : {}),
+    }
+    usage = null
+    const unknown = await api.send(payload)
+    assert.equal(unknown.statusCode, 200)
+    assert.doesNotMatch(unknown.body, /"usage"/)
+    const row = await api.last()
+    assert.deepEqual([row.inputTokens, row.outputTokens], [undefined, undefined])
+    usage = { prompt_tokens: 8, completion_tokens: 4 }
+    const counted = await api.send(payload)
+    assert.equal(counted.statusCode, 200)
+    assert.match(counted.body, /"total_tokens":12/)
+    usage.total_tokens = 1
+    const bad = await api.send(payload)
+    assert.equal(bad.statusCode, 502)
+    assert.equal(bad.json().error.code, 'invalid_response')
+    assert.doesNotMatch(bad.body, /get_rides|\[DONE\]/)
+    assert.equal((await api.last()).toolCount, 0)
+  }
+})
+
 test('R8 · Large batches are validated before any delivery, then split into readable Chat events', async (t) => {
   const req: ChatRequest = {
     ...fixtureRequest('text'),

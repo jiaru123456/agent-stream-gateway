@@ -15,9 +15,11 @@ import {
 import type { Trace } from '../src/console-api.ts'
 import { clock, CopyButton, Modal, ms, Outcome, routeName, routes, success } from './shared.tsx'
 
+type Timing = 'gateway' | 'browser' | 'seed'
+type Dataset = { settlement: boolean; timing: Timing }
 type Entries = { traces: Trace[]; open: (trace: Trace) => void }
 
-function Latency({ traces, open }: Entries) {
+function Latency({ traces, open, timing }: Entries & { timing: Timing }) {
   const [hover, setHover] = useState<number | null>(null)
   const series = traces.slice(0, 32).reverse()
   const maxValue = Math.max(1, ...series.map((t) => t.durationMs))
@@ -39,7 +41,8 @@ function Latency({ traces, open }: Entries) {
     <section className="panel latency">
       <div className="row">
         <h2>
-          请求耗时 <small>ms</small>
+          {timing === 'seed' ? '示例耗时' : timing === 'browser' ? '浏览器解析耗时' : '请求耗时'}{' '}
+          <small>ms</small>
         </h2>
         <div className="keys">
           <span>
@@ -173,7 +176,9 @@ export function Overview({
   open,
   browse,
   test,
-}: { browse: () => void; test: () => void } & Entries) {
+  settlement,
+  timing,
+}: { browse: () => void; test: () => void } & Entries & Dataset) {
   const count = traces.length
   const forwarded = traces.filter(
     (t) =>
@@ -195,7 +200,12 @@ export function Overview({
       hint: forwarded.length + ' 次转发中 ' + (forwarded.length - passed) + ' 次异常',
       icon: CircleCheck,
     },
-    { label: 'P95 耗时', value: ms(p95), hint: '请求端到端耗时', icon: Timer },
+    {
+      label: timing === 'seed' ? '示例 P95' : timing === 'browser' ? '解析 P95' : 'P95 耗时',
+      value: ms(p95),
+      hint: timing === 'seed' ? '预置模拟耗时' : timing === 'browser' ? '浏览器内解析' : '请求端到端耗时',
+      icon: Timer,
+    },
     {
       label: '工具交付数',
       value: traces.reduce((n, t) => n + t.toolCount, 0),
@@ -222,7 +232,7 @@ export function Overview({
       {count > 0 ? (
         <>
           <div className="charts">
-            <Latency traces={traces} open={open} />
+            <Latency traces={traces} open={open} timing={timing} />
             <Distribution traces={traces} />
           </div>
           <section className="panel table-panel">
@@ -236,20 +246,24 @@ export function Overview({
           </section>
         </>
       ) : (
-        <Empty test={test} />
+        <Empty test={test} settlement={settlement} />
       )}
     </>
   )
 }
 
-function Empty({ test }: { test: () => void }) {
+function Empty({ test, settlement }: { test: () => void; settlement: boolean }) {
   return (
     <div className="panel empty">
       <Network />
       <h2>等待首个请求</h2>
-      <p>通过客户端发送请求，或前往兼容性测试选择一个用例。</p>
+      <p>
+        {settlement
+          ? '请先在出行结算实验室发起一次只读调查，再刷新请求记录。'
+          : '通过客户端发送请求，或前往兼容性测试选择一个用例。'}
+      </p>
       <button className="secondary" onClick={test}>
-        查看测试用例 <ArrowRight />
+        {settlement ? '查看联调指引' : '查看测试用例'} <ArrowRight />
       </button>
     </div>
   )
@@ -304,7 +318,12 @@ function TraceTable({ traces, open }: Entries) {
   )
 }
 
-export function Requests({ traces, open, test }: Entries & { test: () => void }) {
+export function Requests({
+  traces,
+  open,
+  test,
+  settlement,
+}: Entries & { test: () => void; settlement: boolean }) {
   const [filter, setFilter] = useState('all')
   const [path, setPath] = useState('')
   const [search, setSearch] = useState('')
@@ -317,7 +336,7 @@ export function Requests({ traces, open, test }: Entries & { test: () => void })
   )
   const pages = Math.max(1, Math.ceil(selected.length / 12))
   const page = Math.min(index, pages - 1)
-  if (!traces.length) return <Empty test={test} />
+  if (!traces.length) return <Empty test={test} settlement={settlement} />
   return (
     <section className="panel table-panel">
       <div className="filters">
@@ -401,7 +420,12 @@ export function Requests({ traces, open, test }: Entries & { test: () => void })
   )
 }
 
-export function TraceDetail({ trace: t, close }: { trace: Trace; close: () => void }) {
+export function TraceDetail({
+  trace: t,
+  close,
+  settlement,
+  timing,
+}: { trace: Trace; close: () => void } & Dataset) {
   return (
     <Modal title="请求详情" close={close} drawer>
       <div className="row trace-title">
@@ -423,7 +447,7 @@ export function TraceDetail({ trace: t, close }: { trace: Trace; close: () => vo
         <dt>模型别名</dt>
         <dd>{t.alias ?? '—'}</dd>
         <dt>上游类型</dt>
-        <dd>{t.route === 'mock' ? '本地模拟' : 'New API'}</dd>
+        <dd>{settlement ? '合成联调' : t.route === 'mock' ? '本地模拟' : 'New API'}</dd>
         <dt>请求协议</dt>
         <dd>
           {routeName(t)} · {t.stream ? 'SSE' : 'JSON'}
@@ -447,9 +471,9 @@ export function TraceDetail({ trace: t, close }: { trace: Trace; close: () => vo
             <dd>{t.failedIndex}</dd>
           </>
         )}
-        <dt>首包耗时</dt>
+        <dt>{timing === 'seed' ? '示例首包' : timing === 'browser' ? '解析首帧' : '首包耗时'}</dt>
         <dd>{ms(t.firstMs)}</dd>
-        <dt>总耗时</dt>
+        <dt>{timing === 'seed' ? '示例总耗时' : timing === 'browser' ? '浏览器解析耗时' : '总耗时'}</dt>
         <dd>{ms(t.durationMs)}</dd>
         <dt>输入 / 输出 Tokens</dt>
         <dd>

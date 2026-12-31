@@ -270,7 +270,8 @@ function usageOf(x: unknown) {
   check(record(x), 'invalid_response')
   const { prompt_tokens, completion_tokens, total_tokens = prompt_tokens + completion_tokens } = x
   check(
-    [prompt_tokens, completion_tokens, total_tokens].every((v) => Number.isSafeInteger(v) && v >= 0),
+    [prompt_tokens, completion_tokens, total_tokens].every((v) => Number.isSafeInteger(v) && v >= 0) &&
+      total_tokens === prompt_tokens + completion_tokens,
     'invalid_response',
   )
   return { prompt_tokens, completion_tokens, total_tokens }

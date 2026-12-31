@@ -1,6 +1,6 @@
 {
   "name": "agent-stream-gateway",
-  "version": "0.2.1-alpha.2",
+  "version": "0.2.1-alpha.3",
   "private": true,
   "type": "module",
   "description": "面向 Agent 的轻量 Chat 与 Messages 网关、诊断控制台和离线回放",

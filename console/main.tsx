@@ -27,10 +27,10 @@ import {
   type Trace,
 } from '../src/console-api.ts'
 import { Overview, Requests, TraceDetail } from './overview.tsx'
-import { Tests, Setup } from './tools.tsx'
+import { Tests, Setup, SettlementGuide } from './tools.tsx'
 import { begin, complete, interrupt, type Runs } from './runs.ts'
 import { clock } from './shared.tsx'
-import { snapshot } from '../src/console-offline.ts'
+import { exampleTraces, snapshot } from '../src/console-offline.ts'
 import { Brand } from '../src/brand.tsx'
 import './style.css'
 
@@ -51,6 +51,7 @@ type Page = keyof typeof pages
 function Console() {
   const [page, setPage] = useState<Page>('overview')
   const [data, setData] = useState<Snapshot | undefined>(() => (offline ? snapshot() : undefined))
+  const [showSamples, setShowSamples] = useState(false)
   const [locked, setLocked] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -137,6 +138,7 @@ function Console() {
     const controller = new AbortController()
     batch.current = controller
     setHistory((prev) => begin(prev, specs))
+    setShowSamples(false)
     setError('')
     let current = specs[0]
     try {
@@ -219,25 +221,42 @@ function Console() {
       </main>
     )
 
+  const settlement = !offline && data.fixture === 'agent-settlement-lab'
+  const timing = !offline ? 'gateway' : showSamples || !data.traces.length ? 'seed' : 'browser'
+  const traces = timing === 'seed' ? exampleTraces() : data.traces
+  const offlineNote =
+    timing === 'seed'
+      ? '预置 ' + traces.length + ' 条合成记录，耗时均为示例。运行测试可查看浏览器实测。'
+      : '最近 ' + traces.length + ' 次浏览器解析实测，不含预置记录和网络传输。'
+  const title = (id: Page) => (settlement && id === 'tests' ? '联调指引' : pages[id].title)
+  const mode = settlement ? '合成联调' : data.mode === 'mock' ? '模拟模式' : 'New API'
   const headline = {
     overview: '网关概览',
     requests: '请求记录',
-    tests: '兼容性测试',
+    tests: title('tests'),
     setup: '接入与配置',
   }[page]
   const subtitle = {
     overview: offline
-      ? '基于最近 ' + data.traces.length + ' 条合成请求，测试在浏览器内运行。'
+      ? offlineNote
       : '统计最近 ' + data.traces.length + ' 条请求，按最终交付状态判定成功。',
-    requests: '最多显示最近 100 条记录，点击任意一行查看脱敏详情。',
+    requests: offline ? offlineNote : '最多显示最近 100 条记录，点击任意一行查看脱敏详情。',
     tests: offline
       ? '用固定数据在浏览器内验证协议解析，不会连接真实模型。'
-      : data.mode === 'mock'
-        ? '通过本机网关验证协议与异常处理，使用模拟上游。'
-        : '通过本机网关验证 New API 连通性。',
-    setup: '以下配置只读。修改本地环境变量后，重启网关生效。',
+      : settlement
+        ? '出行结算实验室使用专用的本机合成上游，不调用真实模型。'
+        : data.mode === 'mock'
+          ? '通过本机网关验证协议与异常处理，使用模拟上游。'
+          : '通过本机网关验证 New API 连通性。',
+    setup: settlement
+      ? '联调配置由本机结算脚本提供，仅接受工作台的调查请求。'
+      : '以下配置只读。修改本地环境变量后，重启网关生效。',
   }[page]
   const test = () => navigate('tests')
+  const browse = () => {
+    navigate('requests')
+    if (settlement) void refresh()
+  }
 
   return (
     <div className="layout">
@@ -250,7 +269,7 @@ function Console() {
             return (
               <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => navigate(id)}>
                 <item.icon />
-                {item.title}
+                {title(id)}
               </button>
             )
           })}
@@ -266,7 +285,7 @@ function Console() {
         <div className="environment">
           <span>{offline ? <Unplug /> : <Server />}</span>
           <div>
-            <b>{offline ? '离线沙盒' : data.mode === 'mock' ? '本地模拟' : 'New API'}</b>
+            <b>{offline ? '离线沙盒' : mode}</b>
             <small>{offline ? '无外部请求' : '127.0.0.1:' + data.port}</small>
           </div>
         </div>
@@ -277,7 +296,7 @@ function Console() {
             <PanelLeft />
             网关控制台
             <ChevronRight />
-            <b>{pages[page].title}</b>
+            <b>{title(page)}</b>
           </div>
           <div className="header-actions">
             <a
@@ -305,7 +324,7 @@ function Console() {
             )}
             <span className={'mode ' + (error ? 'warn' : 'ok')}>
               <i />
-              {offline ? '离线演示' : error ? '请检查连接' : data.mode === 'mock' ? '模拟模式' : 'New API'}
+              {offline ? '离线演示' : error ? '请检查连接' : mode}
             </span>
             {key.current && (
               <button className="square" onClick={lock} aria-label="锁定控制台" title="锁定控制台">
@@ -322,7 +341,8 @@ function Console() {
             </div>
             {page === 'overview' && (
               <button className="primary" onClick={test}>
-                {running ? <LoaderCircle className="spin" /> : <Play />}查看测试用例
+                {running ? <LoaderCircle className="spin" /> : <Play />}
+                {settlement ? '查看联调指引' : '查看测试用例'}
               </button>
             )}
           </div>
@@ -338,22 +358,46 @@ function Console() {
               记录存储异常，部分历史数据可能缺失。
             </p>
           )}
+          {offline && data.traces.length > 0 && (page === 'overview' || page === 'requests') && (
+            <div className="tabs source-tabs" role="group" aria-label="计时来源">
+              <button aria-pressed={!showSamples} onClick={() => setShowSamples(false)}>
+                浏览器实测
+              </button>
+              <button aria-pressed={showSamples} onClick={() => setShowSamples(true)}>
+                预置示例
+              </button>
+            </div>
+          )}
           {page === 'overview' && (
             <Overview
-              traces={data.traces}
+              traces={traces}
+              timing={timing}
+              settlement={settlement}
               open={setSelected}
-              browse={() => navigate('requests')}
+              browse={browse}
               test={test}
             />
           )}
-          {page === 'requests' && <Requests traces={data.traces} open={setSelected} test={test} />}
-          {page === 'tests' && (
-            <Tests data={data} open={setSelected} running={running} run={run} history={history} />
+          {page === 'requests' && (
+            <Requests key={timing} traces={traces} open={setSelected} test={test} settlement={settlement} />
           )}
-          {page === 'setup' && <Setup data={data} />}
+          {page === 'tests' &&
+            (settlement ? (
+              <SettlementGuide browse={browse} />
+            ) : (
+              <Tests data={data} open={setSelected} running={running} run={run} history={history} />
+            ))}
+          {page === 'setup' && <Setup data={data} browse={browse} />}
         </main>
       </div>
-      {selected && <TraceDetail trace={selected} close={() => setSelected(undefined)} />}
+      {selected && (
+        <TraceDetail
+          trace={selected}
+          settlement={settlement}
+          timing={timing}
+          close={() => setSelected(undefined)}
+        />
+      )}
     </div>
   )
 }

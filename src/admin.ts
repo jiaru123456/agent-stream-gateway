@@ -49,6 +49,7 @@ export function attachConsole(
   gateway: FastifyInstance,
   cfg: Config,
   store: TraceStore,
+  fixture?: Snapshot['fixture'],
 ) {
   const paths: Path[] =
     cfg.mode === 'mock'
@@ -56,7 +57,8 @@ export function attachConsole(
       : cfg.egress === 'messages'
         ? ['messages', 'chat-to-messages']
         : ['chat']
-  const checks = cfg.mode === 'mock' ? demoChecks : liveChecks(paths)
+  // The synthetic app only speaks its own tools protocol. No generic probes.
+  const checks = fixture ? [] : cfg.mode === 'mock' ? demoChecks : liveChecks(paths)
   const attempts = new Set<string>()
   for (const [path, file] of [
     ['/', 'local/index.html'],
@@ -86,6 +88,7 @@ export function attachConsole(
     paths,
   }))
   admin.get('/admin/snapshot', async (): Promise<Snapshot> => ({
+    fixture,
     mode: cfg.mode,
     port: cfg.port,
     adminPort: cfg.adminPort,
