@@ -433,6 +433,7 @@ export type TokenUsage = ReturnType<typeof usageOf>
 export type StreamObservers = {
   onBytes?: () => void
   onUsage?: (usage: TokenUsage) => void
+  onUsageConflict?: () => void
 }
 
 export async function* parseChatStream(
@@ -447,7 +448,8 @@ export async function* parseChatStream(
   let upstreamId: string | undefined
   let leading = ''
   let reason: string | undefined
-  let usage: ReturnType<typeof usageOf> | undefined
+  let usage: TokenUsage | undefined
+  let usageOnlySeen = false
   let tail = '',
     tailBytes = 0
   const make = (delta: JsonObject, finish_reason: string | null = null) => ({
@@ -480,16 +482,43 @@ export async function* parseChatStream(
       check(data.id === upstreamId, 'response_id_mismatch')
     }
     check(Array.isArray(data.choices) && data.choices.length <= 1, 'invalid_event')
-    if (data.usage != null) {
-      usage = usageOf(data.usage)
-      observers.onUsage?.(usage)
+    // A finish can carry usage inline. Only one subsequent usage-only event
+    // is allowed, and it must agree with any inline final counts.
+    if (
+      usage &&
+      data.usage != null &&
+      (usageOnlySeen ||
+        data.choices.length ||
+        data.usage.prompt_tokens !== usage.prompt_tokens ||
+        data.usage.completion_tokens !== usage.completion_tokens ||
+        (data.usage.total_tokens !== undefined && data.usage.total_tokens !== usage.total_tokens))
+    ) {
+      observers.onUsageConflict?.()
+      throw new ProtocolError('invalid_event')
     }
     if (!data.choices.length) {
       check(reason && data.usage != null, 'invalid_event')
+      usageOnlySeen = true
+      if (!usage) {
+        usage = usageOf(data.usage)
+        observers.onUsage?.(usage)
+      }
       continue
     }
     const choice = data.choices[0]
     check(!reason && record(choice) && choice.index === 0 && record(choice.delta), 'invalid_event')
+    if (choice.finish_reason != null) {
+      check(nonempty(choice.finish_reason), 'invalid_finish')
+      reason = choice.finish_reason
+    }
+    // Validate running counts, but never expose them as final totals.
+    if (data.usage != null) {
+      const reported = usageOf(data.usage)
+      if (reason) {
+        usage = reported
+        observers.onUsage?.(usage)
+      }
+    }
     const { role, content, tool_calls } = choice.delta
     check(
       (role == null || role === 'assistant') && (content == null || typeof content === 'string'),
@@ -517,10 +546,6 @@ export async function* parseChatStream(
       for (const call of tool_calls) batch.append(call, onPacket)
     }
     check(batch.bytes + tailBytes <= maxPendingBytes, 'size_limit')
-    if (choice.finish_reason != null) {
-      check(nonempty(choice.finish_reason), 'invalid_finish')
-      reason = choice.finish_reason
-    }
   }
   throw new ProtocolError('incomplete_stream')
 }

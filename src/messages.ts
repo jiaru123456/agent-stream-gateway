@@ -386,6 +386,7 @@ export async function* parseMessagesStream(
       frame = { type, message: { ...start, content: [], stop_reason: null, stop_sequence: null } }
       chatMeta.id = start.id
     } else if (end) {
+      if (type === 'message_delta') options.onUsageConflict?.()
       check(type === 'message_stop', 'invalid_event')
       calls = batch.finish(toolRequest(request), finishReason(end.delta), true)
       check(textStarted || calls.length, 'empty_response')

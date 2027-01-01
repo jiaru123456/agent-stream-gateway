@@ -176,6 +176,75 @@ test('R7 · Usage is collected when available, separately from the client includ
   }
 })
 
+test('Chat rejects repeated usage-only events before tool delivery, even when usage is hidden', async (t) => {
+  let wire: string[] = []
+  const api = upstream(t, 'chat', async () => asStream(wire))
+  for (const scenario of ['parallel', 'text'] as const) {
+    for (const include_usage of [true, false]) {
+      for (const completion_tokens of [24, 25]) {
+        wire = fixtureFrames(scenario, true)
+        wire.splice(-1, 0, eventWire({ choices: [], usage: { prompt_tokens: 20, completion_tokens } }))
+        const res = await api.send({ ...fixtureRequest(scenario), stream_options: { include_usage } })
+        assert.equal(res.statusCode, scenario === 'parallel' ? 502 : 200)
+        assert.match(res.body, /invalid_event/)
+        assert.doesNotMatch(res.body, /get_rides|\[DONE\]|"usage"/)
+        const row = await api.last()
+        assert.equal(row.outcome, 'invalid_event')
+        assert.deepEqual([row.toolCount, row.inputTokens, row.outputTokens], [0, undefined, undefined])
+      }
+    }
+  }
+})
+
+test('Chat distinguishes running counts from inline and standalone final usage', async (t) => {
+  const wire = fixtureFrames('parallel')
+  const api = upstream(t, 'chat', async () => asStream(wire))
+  const payload = { ...fixtureRequest('parallel'), stream_options: { include_usage: true } }
+  const addUsage = (index: number, completion_tokens: number) => {
+    const frame = JSON.parse(wire[index].split('data: ')[1])
+    wire[index] = eventWire({ ...frame, usage: { prompt_tokens: 20, completion_tokens } })
+  }
+  addUsage(0, 0)
+  addUsage(1, 2)
+  const partial = await api.send(payload)
+  assert.equal(partial.statusCode, 200)
+  assert.doesNotMatch(partial.body, /"usage"/)
+  assert.equal((await api.last()).outputTokens, undefined)
+  const final = fixtureFrames('parallel', true).at(-2)!
+  wire.splice(-1, 0, final)
+  assert.match((await api.send(payload)).body, /"total_tokens":44/)
+  wire.splice(-2, 1)
+  addUsage(wire.length - 2, 24)
+  assert.match((await api.send(payload)).body, /"total_tokens":44/)
+  wire.splice(-1, 0, final)
+  const same = await api.send(payload)
+  assert.equal(same.statusCode, 200)
+  assert.equal(same.body.match(/"total_tokens":44/g)?.length, 1)
+  // Even matching totals cannot reconcile different input/output splits.
+  wire[wire.length - 2] = eventWire({ choices: [], usage: { prompt_tokens: 19, completion_tokens: 25 } })
+  const conflict = await api.send(payload)
+  assert.equal(conflict.statusCode, 502)
+  assert.equal(conflict.json().error.code, 'invalid_event')
+  assert.doesNotMatch(conflict.body, /get_rides|\[DONE\]/)
+  const row = await api.last()
+  assert.deepEqual([row.toolCount, row.inputTokens, row.outputTokens], [0, undefined, undefined])
+})
+
+test('Messages rejects a second final delta without recording conflicting counts', async (t) => {
+  const wire = messageFrames('parallel')
+  wire.splice(-1, 0, wire.at(-2)!.replace('"output_tokens":42', '"output_tokens":43'))
+  const api = upstream(t, 'messages', async () => asStream(wire))
+  for (const native of [true, false]) {
+    const request = fixtureRequest('parallel')
+    const res = await api.send(native ? chatToMessages(request) : request, native)
+    assert.equal(res.statusCode, 502)
+    assert.match(res.body, /invalid_event/)
+    assert.doesNotMatch(res.body, /get_rides|message_stop|\[DONE\]/)
+    const row = await api.last()
+    assert.deepEqual([row.toolCount, row.inputTokens, row.outputTokens], [0, undefined, undefined])
+  }
+})
+
 test('Interrupted Messages streams retain reported input without treating startup as final output', async (t) => {
   const frames = messageFrames('text')
   const start = JSON.parse(frames[0].split('data: ')[1])

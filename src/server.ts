@@ -11,8 +11,6 @@ import {
   maxEventBytes,
   ProtocolError,
   type ChatRequest,
-  type StreamObservers,
-  type TokenUsage,
 } from './core.ts'
 import { parseWireJSON, validateJSONTokens } from './tool-json.ts'
 import { fixtureFrames, fixtureResponse, isScenario } from './replay.ts'
@@ -25,7 +23,7 @@ import {
 } from './messages.ts'
 import { messageFrames, messageResponse } from './message-fixtures.ts'
 import { attachConsole, bindProbeCancellation } from './admin.ts'
-import { observe, type Snapshot } from './checks.ts'
+import { observe, streamUsage, type Snapshot } from './checks.ts'
 import { createStore, type Trace } from './store.ts'
 
 type Sender = (url: string, init: RequestInit) => Promise<Response>
@@ -267,13 +265,7 @@ export function createGateway(cfg: Config, send: Sender = fetch, fixture?: Snaps
       clearTimeout(idle)
       idle = setTimeout(() => ac.abort('timeout'), cfg.idle)
     }
-    let usage: TokenUsage | undefined
-    const observers: StreamObservers = {
-      onBytes: pulse,
-      onUsage(value) {
-        usage = value
-      },
-    }
+    const observers = { onBytes: pulse, ...streamUsage(t) }
     const write = async (data: MessageObject) => {
       ac.signal.throwIfAborted()
       const encoded = eventWire(data, native)
@@ -349,9 +341,6 @@ export function createGateway(cfg: Config, send: Sender = fetch, fixture?: Snaps
       const chunks = messages
         ? parseMessagesStream(upstream.body, input, output, input.model, {
             includeUsage,
-            onInputTokens(tokens) {
-              t.inputTokens = tokens
-            },
             ...observers,
           })
         : parseChatStream(upstream.body, input as ChatRequest, undefined, observers)
@@ -397,10 +386,6 @@ export function createGateway(cfg: Config, send: Sender = fetch, fixture?: Snaps
       controllers.delete(ac)
       ac.abort('finished')
       t.durationMs = Math.round((performance.now() - start) * 100) / 100
-      if (usage) {
-        t.inputTokens = usage.prompt_tokens
-        t.outputTokens = usage.completion_tokens
-      }
       store.put(t)
     }
   }

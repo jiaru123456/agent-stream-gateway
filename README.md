@@ -1,6 +1,6 @@
 # Agent Stream Gateway · AI 智能网关
 
-[在线体验控制台](https://jiaru123456.github.io/agent-stream-gateway/) · [回放实验室](https://jiaru123456.github.io/agent-stream-gateway/replay.html) · [业务案例](#业务案例) · [系统架构](#系统架构) · [技术难点与设计取舍](#技术难点与设计取舍) · `0.2.1-alpha.3`
+[在线体验控制台](https://jiaru123456.github.io/agent-stream-gateway/) · [回放实验室](https://jiaru123456.github.io/agent-stream-gateway/replay.html) · [业务案例](#业务案例) · [系统架构](#系统架构) · [技术难点与设计取舍](#技术难点与设计取舍) · `0.2.1-alpha.4`
 
 用于排查 Agent 工具调用和流式响应故障的轻量级本地网关。支持原生 Chat、原生 Messages 和 Chat 转 Messages。默认使用合成上游，无需购买服务器、部署外部数据库或申请模型密钥。
 
@@ -77,7 +77,9 @@ flowchart TB
 | 心跳持续到达，模型却没有产出 | 每个非空数据块都重置空闲计时器，总时限独立计时。这样能容忍较慢的分片，同时限制并发名额的占用时间。长任务需要相应调整总时限。 | [心跳与超时](tests/stream-integrity.test.ts) |
 | 诊断信息与隐私保护 | 只记录状态、耗时、用量等白名单字段，按需由工作线程异步写入 SQLite。可定位失败的工具序号，但无法从摘要还原原始提示词或参数，故障回放使用合成样例。 | [摘要白名单与存储降级](tests/store.test.ts) |
 
-**本版回归**　`pnpm test` 在本机通过 78 项自动化测试，使用合成数据，未调用真实模型。控制台的 6 项兼容性演示是其中一组可交互场景。[结束原因测试](tests/checks.test.ts)覆盖缺失、重复、错序和类型不符的情况，即使收到了结束标记也不能通过。Chat 文本预期 `stop`，工具调用预期 `tool_calls`，原生 Messages 文本预期在 `message_stop` 前收到带 `end_turn` 的 `message_delta`。
+**本版回归**　`pnpm test` 在本机通过 81 项自动化测试，使用合成数据，未调用真实模型。控制台的 6 项兼容性演示是其中一组可交互场景。[结束原因测试](tests/checks.test.ts)覆盖缺失、重复、错序和类型不符的情况，即使收到了结束标记也不能通过。Chat 文本预期 `stop`，工具调用预期 `tool_calls`，原生 Messages 文本预期在 `message_stop` 前收到带 `end_turn` 的 `message_delta`。
+
+[自动检查](.github/workflows/check.yml)会在主分支、开发分支推送和向主分支提交 PR 时构建并比对 Pages，随后运行回环测试。修改前端后请先运行 `pnpm build:pages`。
 
 ## 启动本地网关
 
@@ -93,7 +95,8 @@ pnpm dev
 
 | 命令 | 用途 |
 | --- | --- |
-| `pnpm check` | 严格类型检查、自动化测试、离线与本机页面构建 |
+| `pnpm check` | 严格类型检查、自动化测试、离线与本机页面构建，逐字节核对 `docs/` 发布文件 |
+| `pnpm check:pages` | 使用刚构建的 `dist/` 检查两个页面和 `.nojekyll`，不会改写发布文件 |
 | `pnpm build:pages` | 重新构建并更新 `docs/` 中的两个静态页面。GitHub Pages 使用 `main` 分支下的 `/docs` 目录 |
 | `pnpm smoke` | 启动临时回环服务，逐条验证三种协议的 JSON、SSE、取消传播和并发名额恢复。忽略本机 .env |
 | `pnpm replay parallel` | 命令行回放，也可选择 `missing`、`broken`、`text`。预期的故障返回退出码 0 |
@@ -168,6 +171,7 @@ curl -N http://127.0.0.1:8787/v1/messages \
 - **限流与超时**　默认每分钟 60 个请求、并发 8。流式请求等待首个字节或后续字节的空闲上限为 30 秒（`SB_IDLE_MS`）。收到非空数据块就重新计时，包括心跳、注释和不完整的事件。总超时默认 120 秒（`SB_TIMEOUT_MS`），不随心跳延长。
 - **可观测性**　本机控制台按最近 100 条摘要统计。成功率按已转发且未主动取消的请求计算，只有完整交付计入成功。P95 取最近请求总耗时的第 95 百分位。首包耗时指网关开始交付响应的时间。
 - **用量**　[用量回归](tests/stream-integrity.test.ts)覆盖 Chat 的 JSON、流式响应及 Messages 中断。请求详情用「—」表示未知，已报告的零值显示为 0。原生与桥接模式都保留 Messages 起始事件报告的输入量，若在 `message_delta` 前中断，输出量保持未知。Chat 未提供用量时保留未知，提供分项但省略总量时按输入与输出相加。总量与分项矛盾时返回 `invalid_response`。Chat 流的 `stream_options.include_usage` 只控制向客户端发送用量帧。
+- **流式终值**　中间帧的计数只做格式校验。结束帧可携带用量，之后至多接受一帧与其一致的独立用量。重复独立帧或冲突的终值会触发 `invalid_event`，清空争议计数并阻止工具交付。若已收到可信的用量但工具参数缺片，离线控制台与服务端都会保留已报告的计数。
 - **存储**　`SB_STORAGE=memory` 重启清空。选择 `sqlite` 时由内置 SQLite 自动建库，演示和真实模式分别写入 `data/traces.mock.sqlite`、`data/traces.sqlite`。旧库会补齐字段，升级前请先备份。最多保留最近 24 小时、10,000 条可查询记录。写入队列上限 1,000，存储异常时降级并提示。
 - **隐私**　仅保存通过鉴权和请求体解析后的调用摘要。摘要含模型别名，请避免在别名中使用客户名称等敏感信息。请求正文、提示词、工具参数、原始响应、密钥和上游地址均不写入摘要。模拟凭据公开且仅用于本机。禁止把服务端口开放到公网。公开演示可使用 `docs/` 下的静态站点，或单独分发离线文件 `dist/index.html`。
 - **范围**　当前为单用户本地 Alpha，采用环境变量配置单个固定上游。管理页面可查看配置和运行预设检查，不支持修改密钥或任意转发。无租户计费、任务持久化、多模型自动路由和生产高可用部署。
