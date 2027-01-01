@@ -1,6 +1,6 @@
 {
   "name": "agent-stream-gateway",
-  "version": "0.2.1-alpha.3",
+  "version": "0.2.1-alpha.4",
   "private": true,
   "type": "module",
   "description": "面向 Agent 的轻量 Chat 与 Messages 网关、诊断控制台和离线回放",
@@ -16,10 +16,11 @@
     "smoke": "node scripts/smoke.ts",
     "typecheck": "tsc --noEmit",
     "build": "vite build --mode replay && vite build --mode offline && vite build --mode localui && node scripts/finalize.mjs",
+    "check:pages": "node scripts/pages.mjs --check",
     "build:pages": "pnpm run build && node scripts/pages.mjs",
     "format": "prettier --write src console web tests scripts vite.config.ts",
     "dev:web": "vite --mode replay --host 127.0.0.1",
-    "check": "pnpm run typecheck && pnpm run test && pnpm run build",
+    "check": "pnpm run typecheck && pnpm run test && pnpm run build && pnpm run check:pages",
     "dev:console": "vite --mode offline --host 127.0.0.1"
   },
   "dependencies": {

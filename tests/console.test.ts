@@ -83,7 +83,19 @@ test('offline and local checks agree, including intercepted failures', async (t)
     assert.equal(local.outcome, offline.outcome)
     const recent = (await inspect()).json().traces[0]
     assert.equal(local.traceId, recent.id)
-    assert.equal(recent.path, snapshot().traces[0].path)
+    const replayed = snapshot().traces[0]
+    assert.equal(recent.path, replayed.path)
+    assert.deepEqual(
+      [replayed.inputTokens, replayed.outputTokens],
+      [recent.inputTokens, recent.outputTokens],
+      id,
+    )
+    if (id === 'missing') {
+      assert.deepEqual([replayed.inputTokens, replayed.outputTokens], [20, 24])
+      assert.equal(replayed.toolCount, 0)
+    }
+    if (id === 'broken')
+      assert.deepEqual([replayed.inputTokens, replayed.outputTokens], [undefined, undefined])
     if (id === 'bridge') {
       assert.equal(recent.toolCount, 2)
       assert.equal(recent.inputTokens, 22)

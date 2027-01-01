@@ -2,7 +2,7 @@ import { parseChatStream, ProtocolError, validateChatRequest } from './core.ts'
 import { chatToMessages, parseMessagesStream, validateMessagesRequest } from './messages.ts'
 import { fixtureFrames, isScenario } from './replay.ts'
 import { messageFrames } from './message-fixtures.ts'
-import { checkOutput, checkRequest, demoChecks, observe, type Snapshot } from './checks.ts'
+import { checkOutput, checkRequest, demoChecks, observe, streamUsage, type Snapshot } from './checks.ts'
 import type { Trace } from './store.ts'
 
 // This history is illustrative. Clicking “run” always exercises the protocol code in this tab.
@@ -85,14 +85,15 @@ export async function check(id: string) {
   const frames: Record<string, any>[] = []
   let done = false
   try {
+    const observers = streamUsage(t)
     const chunks = isScenario(id)
-      ? parseChatStream(bytes(fixtureFrames(id, true)), validateChatRequest(request))
+      ? parseChatStream(bytes(fixtureFrames(id, true)), validateChatRequest(request), undefined, observers)
       : parseMessagesStream(
           bytes(messageFrames(id === 'bridge' ? 'parallel' : 'text')),
           id === 'bridge' ? chatToMessages(validateChatRequest(request)) : validateMessagesRequest(request),
           id === 'bridge' ? 'chat' : 'messages',
           request.model,
-          { includeUsage: true },
+          { includeUsage: true, ...observers },
         )
     for await (const frame of chunks) {
       observe(t, frame, performance.now() - start)

@@ -1,4 +1,5 @@
 import type { Trace, TraceStore } from './store.ts'
+import type { TokenUsage } from './core.ts'
 import { fixtureRequest, isScenario, scenarios } from './replay.ts'
 
 export type Path = 'chat' | 'messages' | 'chat-to-messages'
@@ -239,6 +240,24 @@ export function checkOutput(
   return result()
 }
 
+// Read streaming usage at the parser, even if tool validation later blocks
+// delivery or the client did not request a downstream usage frame.
+export function streamUsage(t: Trace) {
+  return {
+    onInputTokens(tokens: number) {
+      t.inputTokens = tokens
+    },
+    onUsage(usage: TokenUsage) {
+      t.inputTokens = usage.prompt_tokens
+      t.outputTokens = usage.completion_tokens
+    },
+    onUsageConflict() {
+      delete t.inputTokens
+      delete t.outputTokens
+    },
+  }
+}
+
 export function observe(t: Trace, frame: Record<string, any>, elapsed: number) {
   t.firstMs ??= Math.round(elapsed * 100) / 100
   const choice = frame.choices?.[0]
@@ -249,14 +268,13 @@ export function observe(t: Trace, frame: Record<string, any>, elapsed: number) {
     choice?.message?.tool_calls?.length ??
     frame.content?.filter((b: any) => b.type === 'tool_use').length ??
     (frame.content_block?.type === 'tool_use' ? 1 : 0)
-  const usage = frame.usage ?? frame.message?.usage
+  if (t.stream) return
+  const usage = frame.usage
   const input =
     usage?.input_tokens === undefined
       ? usage?.prompt_tokens
       : usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
-  // A Messages start reports an initial output count, not the completed turn.
-  const output =
-    frame.type === 'message_start' ? undefined : (usage?.output_tokens ?? usage?.completion_tokens)
+  const output = usage?.output_tokens ?? usage?.completion_tokens
   if (Number.isSafeInteger(input) && input >= 0) t.inputTokens = input
   if (Number.isSafeInteger(output) && output >= 0) t.outputTokens = output
 }

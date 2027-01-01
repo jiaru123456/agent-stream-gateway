@@ -17,7 +17,18 @@ for (const page of [indexHTML, replayHTML]) {
   )
     throw Error('Expected a self-contained offline page with third-party notices')
 }
-mkdirSync('docs', { recursive: true })
-writeFileSync('docs/index.html', indexHTML)
-writeFileSync('docs/replay.html', replayHTML)
-writeFileSync('docs/.nojekyll', '')
+const check = process.argv.includes('--check')
+if (!check) mkdirSync('docs', { recursive: true })
+for (const [file, content] of Object.entries({
+  'docs/index.html': indexHTML,
+  'docs/replay.html': replayHTML,
+  'docs/.nojekyll': '',
+})) {
+  if (check) {
+    if (!readFileSync(file).equals(Buffer.from(content))) {
+      throw Error(file + ' differs from the current build. Run pnpm build:pages and commit the result.')
+    }
+  } else {
+    writeFileSync(file, content)
+  }
+}
